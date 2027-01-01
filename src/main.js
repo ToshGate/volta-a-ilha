@@ -90,15 +90,15 @@ function frame() {
 }
 
 // ---------- comandos ----------
-const down = new Set(); let mute = 0
+const down = new Set(); let mute = 0, spun = 0
 const K = (...c) => c.some(x => down.has(x)) ? 1 : 0, touchMode = v => { if (S.touch !== v) { S.touch = v; U.controls() } }
 function input() { const dir = K('ArrowRight', 'KeyD') - K('ArrowLeft', 'KeyA'), auto = pad.auto && pad.live && S.touch && !S.pad && !pad.brake && !pad.hand ? 1 : 0; M._webInput(gp.axis || dir || pad.steer, Math.max(K('ArrowUp', 'KeyW'), pad.gas, auto, gp.gas), Math.max(K('ArrowDown', 'KeyS'), pad.brake, gp.brake), Math.max(K('Space'), pad.hand, gp.hand), Math.max(K('KeyB'), gp.back)) }
-function goBack() { if (S.mode === 'photo' || S.mode === 'replay') return U.leave(); if (!U.back() && S.mode === 'run') cmd('pause', true) }
+function goBack() { if (S.mode === 'photo' && U.drop()) return; if (S.mode === 'photo' || S.mode === 'replay') return U.leave(); if (!U.back() && S.mode === 'run') cmd('pause', true) }
 const DRIVE = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyW', 'KeyA', 'KeyS', 'KeyD', 'Space', 'KeyB'])
 addEventListener('keydown', e => {
   if (!e.target.matches?.('input')) padMode(false)
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range' || e.ctrlKey || e.metaKey || e.altKey) { if (e.code === 'Escape') goBack(); return } const c = e.code, run = S.mode === 'run'
-  if (S.look && O.hand.on && S.mode === 'photo') { if (c === 'KeyQ' || c === 'KeyE') return U.turn(c === 'KeyQ' ? 1 : -1); if (c === 'KeyZ') return U.undo(); if (DRIVE.has(c)) { e.preventDefault(); down.add(c); return } }
+  if (S.look && O.hand.on && S.mode === 'photo') { if (c === 'KeyQ' || c === 'KeyE') { if (e.repeat && e.timeStamp - spun < 220) return; spun = e.timeStamp; return U.turn(c === 'KeyQ' ? 1 : -1) } if (c === 'KeyZ') return U.undo(); if (c === 'KeyR' || c === 'KeyF') return U.grow(c === 'KeyR' ? 1 : -1); if (c === 'KeyX' || c === 'Delete' || c === 'Backspace') return U.remove(); if (/^Digit[1-9]$/.test(c)) return U.kind(+c[5] - 1); if (c === 'Enter' && !e.target.matches?.('button,input')) return U.drop(); if (DRIVE.has(c)) { e.preventDefault(); down.add(c); return } }
   if (run && DRIVE.has(c)) { e.preventDefault(); down.add(c); if (!e.repeat) touchMode(false); return } if (e.repeat) return
   if (c === 'KeyM') { const s = S.set; if (s.vol > 0) { mute = s.vol; A.set('vol', 0) } else A.set('vol', mute || .8); return }
   if (run) { const f = { KeyR: () => cmd('recover'), KeyC: () => cmd('cam'), KeyP: () => cmd('pause', true), Escape: () => cmd('pause', true), Tab: U.openMap }[c]; if (f) { e.preventDefault(); touchMode(false); f() } }

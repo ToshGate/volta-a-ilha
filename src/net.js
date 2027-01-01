@@ -65,7 +65,7 @@ export function scope(s) { if (s === N.scope) return; N.scope = s; lastSend = 0;
 // ---------- tempos ----------
 const api = async (path, body) => { const r = await fetch('/api/' + path, body ? { method: 'POST', headers: { 'content-type': 'application/json', 'x-jogador': me() }, body: JSON.stringify(body) } : { headers: { 'x-jogador': me() } }); const j = await r.json().catch(() => ({})); if (r.status === 401) sessionLost(); if (!r.ok) throw new Error(j.erro || r.status); return j }
 let ticket = null
-export function startRun(key, obs) { ticket = { key, p: api('start', { key, obs }).catch(() => null) } }
+export function startRun(key, obs) { ticket = { key, p: api('start', { key, obs, v: 2 }).catch(() => null) } }
 export async function finishRun(f, wx) {
   const k = ticket; ticket = null; if (!k || k.key !== f.key) return null; const t = await k.p; if (!t) throw new Error('rede')
   return api('finish', { run: t.run, nome: N.name, carro: f.car, t: f.t, pen: f.pen, wx, rali: f.rally || 0 })

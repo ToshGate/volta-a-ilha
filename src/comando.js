@@ -102,8 +102,8 @@ function menus(g, b, hit, dt, t) {
     if (map.editing) { if (hit(4)) map.editing.tool(-1); if (hit(5)) map.editing.tool(1); if (hit(3)) map.editing.undo(); if (hit(9)) map.editing.save(); if (hit(1)) map.editing.quit() } else if (hit(1) || hit(3)) U.back(); return
   }
   if (shot) {
-    if (S.mode === 'photo' && Math.abs(zoom) > .05) X.cmd('pzoom', Math.exp(-zoom * dt * 1.6)); if (hit(1) || hit(9)) return U.leave()
-    if (hand) { O.hand.at = [.5, .5]; const k = O.perPixel() * 620 * S.u * dt; if (lx || ly || rx || ry) X.slide((lx + rx) * k, -(ly + ry) * k); const s = b(4) > .5 ? 1 : b(5) > .5 ? -1 : 0; if (!s) spin = 0; else if (!spin || t > spin) { spin = t + (spin ? 90 : 350); U.turn(s) } if (hit(3)) U.undo(); if (hit(0)) cur ? press() : U.put(.5, .5, true); return }
+    if (S.mode === 'photo' && Math.abs(zoom) > .05) X.cmd('pzoom', Math.exp(-zoom * dt * 1.6)); if (hand && hit(1) && U.drop()) return; if (hit(1) || hit(9)) return U.leave()
+    if (hand) { O.hand.at = [.5, .5]; const k = O.perPixel() * 620 * S.u * dt; if (lx || ly || rx || ry) X.slide((lx + rx) * k, -(ly + ry) * k); const s = b(4) > .5 ? 1 : b(5) > .5 ? -1 : 0; if (!s) spin = 0; else if (!spin || t > spin) { spin = t + (spin ? 220 : 450); U.turn(s) } if (hit(3)) U.undo(); if (hit(2)) U.remove(); if (hit(0)) cur ? press() : U.put(.5, .5, true); return }
     if (S.mode === 'photo') { const x = lx + rx, y = ly + ry; if (x || y) X.cmd('orbit', x * 420 * dt, y * 260 * dt) } if (hit(0)) cur ? press() : S.mode === 'photo' && !S.look && X.A.snap(false); return
   }
   if (sheet && ry) document.querySelector('.scrim:last-of-type .sheet')?.scrollBy(0, ry * 1100 * S.u * dt)

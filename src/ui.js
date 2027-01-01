@@ -1,9 +1,10 @@
 // Menus e folhas. O estado vem todo do motor (S.state, S.result...), como na app.
 import { S, on, emit, tr, time, lang, langChoice, setLang, ABOUT } from './state.js'
 import { N, join, nameFree, setRoom, roomLink, times, records, history, ownStages, makeStage, dropStage, here } from './net.js'
-import { C, register, login, finishLogin, logout, change } from './conta.js'
+import { C, register, login, finishLogin, logout, change, store } from './conta.js'
 import { profile, IslandMap, pad, routePath, thumb } from './draw.js'
 import * as Ob from './obst.js'
+import { ICON } from './pecas.js'
 import * as Pad from './comando.js'
 let A, man // acoes dadas pelo main.js
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
@@ -110,40 +111,51 @@ function run(s, inv) { close(); S.obs = s.o; A.begin('course', { id: s.id, n: s.
 /** Ajuda que so se ve com um comando na mao. */
 const tip = (s, ...k) => h('span.tip', tr(s, ...k.map(Pad.key)))
 /** Mapa de uma etapa. A fazer: cada toque prolonga o percurso ou poe um obstaculo. Ja feita (ro): so se ve. */
-const TOOLS = [['pts', 'Route'], ['chicane', 'Chicane'], ['barrier', 'Barrier'], ['edit', 'Edit'], ['look', 'Real view']]
+const TOOLS = [['pts', 'Route'], ['put', 'Obstacles'], ['edit', 'Edit'], ['look', 'Real view']]
+// ---------- menu dos obstaculos: o mesmo no mapa e na vista real ----------
+/** Graus que cada toque roda. */
+let degrees = Math.max(1, Math.min(90, +store.get('volta.giro') || 30)); const rad = () => degrees * Math.PI / 180
+/** Regua com o nome e o valor a vista. */
+function slide(label, show, get, set, done) { const v = h('b'), i = h('input', { type: 'range', oninput() { set(+this.value); v.textContent = show(+this.value) }, onchange() { done?.(); if (S.pad) return; this.blur() } }), e = h('label.sl', h('span', tr(label), ' ', v), i); i.setAttribute('aria-label', tr(label)); e.sync = () => { const [lo, hi, st, now] = get(); Object.assign(i, { min: lo, max: hi, step: st, value: now }); v.textContent = show(+i.value) }; e.sync(); return e }
+const giro = () => slide('Turn by', v => v + '°', () => [1, 90, 1, degrees], v => { degrees = v }, () => store.set('volta.giro', String(degrees)))
+const metres = v => (2 * v).toFixed(1) + ' m'
+/** Cartoes com o desenho de cada obstaculo. */
+function palette(kinds, now, go) { const e = h('div.pal', kinds.map(k => { const K = Ob.KINDS[k], n = tr(K ? K.n : 'Chicane'), b = h('button', { type: 'button', onclick() { go(k); e.sync() } }), i = h('i'); i.innerHTML = `<svg viewBox="0 0 48 36" aria-hidden="true">${ICON[K ? K.id : k]}</svg>`; b.append(i, h('span', n)); b.k = k; return b })); e.sync = () => { for (const b of e.children) { const on = b.k === now(); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on) } }; e.sync(); return e }
+/** Roda um obstaculo; uma chicane so troca de lado. */
+function spun(o, k, L) { if (o.length < 2) { const q = Ob.turned(o[0], k * rad()); return q && [q] } const w = Ob.sizeOf(o), m = Ob.modern(Ob.middle(o)); return m && Ob.make('chicane', L, Ob.along(L, m[0], m[1]), w) }
 /** Guarda como estava, para o Desfazer. */
 const keepObs = () => { (draft.hist ||= []).push(JSON.stringify(draft.obs)); if (draft.hist.length > 60) draft.hist.shift() }
 const backObs = () => { const q = draft.hist?.pop(); if (q) draft.obs = JSON.parse(q) }
 const few = () => draft.obs.filter(o => !Ob.isSeal(o)).length
 function editor(fresh, s) {
-  close(); if (fresh || !draft) draft = s ? { pts: s.p, obs: s.o, len: s.len, name: s.n, tool: 'look', ro: s } : { pts: [], obs: [], len: 0, name: '', tool: 'pts', hist: [] }; S.route = null; const { ro } = draft, cv = h('canvas'), info = h('span'); let sel = null
+  close(); if (fresh || !draft) draft = s ? { pts: s.p, obs: s.o, len: s.len, name: s.n, tool: 'look', ro: s } : { pts: [], obs: [], len: 0, name: '', tool: 'pts', hist: [] }; draft.kind ??= 0; S.route = null; const { ro } = draft, cv = h('canvas'), info = h('span'); let sel = null
   const undo = btn('', tr('Undo'), () => { sel = null; if (draft.tool !== 'pts') { backObs(); map.fix(); tell() } else { draft.pts.pop(); draft.moved = true; again() } }), save = btn('', tr('Save'), name), quit = () => { closeMap(); draft = null; S.route = null; own() }, leave = () => draft.hist?.length || draft.moved ? ask('Leave without saving?', 'The changes to this stage are lost.', 'Leave', 'Keep editing', quit) : quit()
-  const obstacle = () => draft.tool === 'chicane' || draft.tool === 'barrier', verb = (t, c) => tr(S.touch ? t : c), sum = () => `${(draft.len / 1000).toFixed(1)} km` + (draft.obs.length ? `, ${count(draft.obs)}` : '')
-  const hint = () => sel ? verb('Tap another place on the road to move it.', 'Click another place on the road to move it.') : draft.tool === 'edit' ? verb('Tap an obstacle or a closed road to change it.', 'Click an obstacle or a closed road to change it.') : draft.tool === 'look' && !ro ? verb('Tap the route to go there and build by hand.', 'Click the route to go there and build by hand.') : draft.tool === 'look' ? verb('Tap the route to see the real place from above.', 'Click the route to see the real place from above.') : obstacle() ? verb('Tap the route to place it. Tap it again to remove it.', 'Click the route to place it. Click it again to remove it.') : `${tr('climbs %s m', Math.round(draft.up))}. ${tr('Choose another point to go on from there.')}`
-  const tell = s => { info.textContent = s || (draft.pts.length === 0 ? verb('Tap the road where the stage starts.', 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${sum()}${draft.tool === 'pts' ? ', ' : '. '}${hint()}`); undo.disabled = draft.tool === 'pts' ? !draft.pts.length : !draft.hist?.length; save.disabled = draft.pts.length < 2 || draft.len < 500; for (const b of tools.children) { b.classList.toggle('on', b.value === draft.tool); b.disabled = b.value !== 'pts' && !draft.len } autoB.disabled = !draft.len; wipeB.disabled = !draft.obs.length; const q = sel?.[0]; one.hidden = !sel; many.hidden = !!sel; for (const b of one.children) if (b.value === 'w') b.hidden = !sel || !Ob.isSeal(sel) }
+  const verb = (t, c) => tr(S.touch ? t : c), sum = () => `${(draft.len / 1000).toFixed(1)} km` + (draft.obs.length ? `, ${count(draft.obs)}` : '')
+  const hint = () => sel ? draft.tool === 'put' ? tr('Turn it, change its size or remove it.') : verb('Tap another place on the road to move it.', 'Click another place on the road to move it.') : draft.tool === 'edit' ? verb('Tap an obstacle or a closed road to change it.', 'Click an obstacle or a closed road to change it.') : draft.tool === 'look' && !ro ? verb('Tap the route to go there and build by hand.', 'Click the route to go there and build by hand.') : draft.tool === 'look' ? verb('Tap the route to see the real place from above.', 'Click the route to see the real place from above.') : draft.tool === 'put' ? verb('Tap the route to place it. Tap one that is there to change it.', 'Click the route to place it. Click one that is there to change it.') : `${tr('climbs %s m', Math.round(draft.up))}. ${tr('Choose another point to go on from there.')}`
+  const tell = s => { info.textContent = s || (draft.pts.length === 0 ? verb('Tap the road where the stage starts.', 'Click the road where the stage starts.') : draft.pts.length === 1 ? tr('Now choose the finish.') : `${sum()}${draft.tool === 'pts' ? ', ' : '. '}${hint()}`); undo.disabled = draft.tool === 'pts' ? !draft.pts.length : !draft.hist?.length; save.disabled = draft.pts.length < 2 || draft.len < 500; for (const b of tools.children) { b.classList.toggle('on', b.value === draft.tool); b.disabled = b.value !== 'pts' && !draft.len } autoB.disabled = !draft.len; wipeB.disabled = !draft.obs.length; one.hidden = !sel; many.hidden = !!sel || draft.tool === 'put'; pal.hidden = draft.tool !== 'put'; if (sel) { size.sync(); by.hidden = sel.length > 1 } }
   const tools = h('div.tl', !ro && TOOLS.map(([k, l]) => h('button', { value: k, type: 'button', onclick() { draft.tool = k; sel = null; map.fix(); tell() } }, tr(l))))
   const no = 'That would block the route.', act = (l, f, v) => { const b = h('button', { type: 'button', value: v || '', onclick: f }, l); return b }, say = t => { tell(); info.textContent = t }
   /** Troca o obstaculo escolhido por outro; um fecho nunca pode entrar no percurso. */
-  const swap = o => { if (o[0][4] !== undefined && !Ob.fits(S.route.a, o[0])) return say(tr(no)); keepObs(); const i = draft.obs.indexOf(sel); draft.obs[i] = sel = o; map.fix(); tell() }
-  const spin = k => { const q = sel[0]; if (q[3] !== undefined) { const a = q[2] + k * Math.PI / 12; return swap([[q[0], q[1], +Math.atan2(Math.sin(a), Math.cos(a)).toFixed(3), ...q.slice(3)]]) } const p = Ob.along(S.route.a, ...Ob.middle(sel)), right = Math.cos(Ob.middle(sel)[2] - p.a) > 0; swap(Ob.make(sel.length > 1 ? 'chicane' : 'barrier', S.route.a, { ...p, side: (sel.length > 1 ? right : !right) ? 1 : -1 })) }
-  const wide = k => { const q = sel[0]; swap([[...q.slice(0, 4), +Math.max(1, Math.min(12, q[4] + k)).toFixed(1)]]) }
-  const one = h('div.tl.two', act('⟲', () => spin(1)), act('⟳', () => spin(-1)), act(tr('Narrower'), () => wide(-.5), 'w'), act(tr('Wider'), () => wide(.5), 'w'), act(tr('Remove'), () => { keepObs(); draft.obs.splice(draft.obs.indexOf(sel), 1); sel = null; map.fix(); tell() }), act('OK', () => { sel = null; map.fix(); tell() }))
+  const swap = (o, quiet) => { if (!o || o.includes(null)) return; if (Ob.isSeal(o) && !Ob.fits(S.route.a, o[0])) return say(tr(no)); if (!quiet) keepObs(); const i = draft.obs.indexOf(sel); draft.obs[i] = sel = o; map.fix(); tell() }
+  let drag = false; const by = giro(), size = slide('Size', metres, () => sel ? [...Ob.range(sel), Ob.sizeOf(sel)] : [1, 2, 1, 1], v => { if (!drag) { keepObs(); drag = true } swap(Ob.wide(sel, v, S.route.a), true) }, () => { drag = false })
+  const pal = palette(['chicane', ...Ob.KINDS.keys()], () => draft.kind, k => { draft.kind = k; sel = null; map.fix(); tell() })
+  const one = h('div.tl.two', act('⟲', () => swap(spun(sel, 1, S.route.a))), act('⟳', () => swap(spun(sel, -1, S.route.a))), by, size, act(tr('Remove'), () => { keepObs(); draft.obs.splice(draft.obs.indexOf(sel), 1); sel = null; map.fix(); tell() }), act('OK', () => { sel = null; map.fix(); tell() }))
   const autoB = act(tr('Auto barriers'), () => { const L = S.route?.a; if (!L) return; const have = draft.obs.filter(Ob.isSeal).length, all = Ob.sealAll(L, draft.obs), add = all.slice(0, Ob.SEALS - have); if (!add.length) return say(tr(all.length ? 'The limit is %s closed roads.' : 'Every side road is already closed.', Ob.SEALS)); keepObs(); draft.obs.push(...add); draft.tool = 'edit'; map.fix(); say(`${tr(add.length === 1 ? '1 side road closed. It is marked on the map.' : '%s side roads closed. They are marked on the map.', add.length)}${all.length > add.length ? ' ' + tr('The limit is %s closed roads.', Ob.SEALS) : ''}`) })
   const wipeB = act(tr('Remove all'), () => { keepObs(); draft.obs = []; sel = null; map.fix(); tell() }), many = h('div.tl.two', autoB, wipeB)
   const again = bad => { if (draft.pts.length > 1) A.route(draft.pts, routed); else { S.route = null; draft.len = 0; draft.obs = []; draft.hist = []; draft.tool = 'pts'; map?.fix() } tell(bad) }
-  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', ro ? ro.n : draft.of ? draft.name : tr('New stage')), info, tip(ro ? '%s chooses the spot in the middle, %s and %s zoom, %s drives it.' : '%s chooses the spot in the middle, %s and %s zoom, %s and %s change the tool, %s undoes, %s saves.', ...(ro ? [0, 6, 7, 9] : [0, 6, 7, 4, 5, 3, 9]))), h('i.aim'), h('div.bt', !ro && undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), ro && btn('', tr('Edit'), () => modify(ro)), ro ? btn('', tr('Drive'), () => { closeMap(); draft = null; run(ro, false) }) : save, btn('', tr('Close'), leave)), h('div.bars', !ro && one, !ro && many, tools)); root.append(e)
+  const e = h('div', { id: 'map' }, cv, h('div.hd', h('b', ro ? ro.n : draft.of ? draft.name : tr('New stage')), info, tip(ro ? '%s chooses the spot in the middle, %s and %s zoom, %s drives it.' : '%s chooses the spot in the middle, %s and %s zoom, %s and %s change the tool, %s undoes, %s saves.', ...(ro ? [0, 6, 7, 9] : [0, 6, 7, 4, 5, 3, 9]))), h('i.aim'), h('div.bt', !ro && undo, btn('', '+', () => map.zoom(1.7)), btn('', '−', () => map.zoom(1 / 1.7)), ro && btn('', tr('Edit'), () => modify(ro)), ro ? btn('', tr('Drive'), () => { closeMap(); draft = null; run(ro, false) }) : save, btn('', tr('Close'), leave)), h('div.bars', !ro && one, !ro && pal, !ro && many, tools)); root.append(e)
   const tap = (x, z) => {
     if (draft.tool === 'pts') { if (draft.pts.length >= 12) return tell(tr('That is the limit of points. Save the stage or undo.')); draft.pts.push([x, z]); draft.moved = true; return again() }
     const L = S.route?.a; if (!L) return; const near = 14 * S.u / map.s, p = Ob.along(L, x, z), hit = seals => { let b = null, bd = Math.max(8, near); for (const o of draft.obs) { if (!seals && Ob.isSeal(o)) continue; const [a, c] = Ob.middle(o), d = Math.hypot(a - x, c - z); if (d < bd) { bd = d; b = o } } return b }
     if (draft.tool === 'edit') { const o = hit(true); if (o) { sel = o === sel ? null : o; map.fix(); return tell() } return sel ? move(L, p, x, z) : tell() }
     if (p.d > Math.max(10, 2 * near)) return tell(verb('Tap on the route.', 'Click on the route.')); if (draft.tool === 'look') return look(L, p)
-    const o = hit(false); if (o) { keepObs(); draft.obs.splice(draft.obs.indexOf(o), 1) }
-    else if (few() >= Ob.MAX) return tell(tr('The limit is %s obstacles.', Ob.MAX)); else { const why = bad(L, p); if (why) return tell(why); keepObs(); draft.obs.push(Ob.make(draft.tool, L, p)) } map.fix(); tell()
+    const o = hit(false); if (o) { sel = o === sel ? null : o; map.fix(); return tell() } sel = null
+    if (few() >= Ob.MAX) return tell(tr('The limit is %s obstacles.', Ob.MAX)); const n = Ob.make(draft.kind, L, p); if (!n) return tell(tr('There is no road there.')); const why = bad(L, p, n); if (why) return tell(why); keepObs(); draft.obs.push(n); map.fix(); tell()
   }
-  const bad = (L, p) => p.s < Ob.EDGE || p.s > p.len - Ob.EDGE ? tr('Leave %s m free after the start and before the finish.', Ob.EDGE) : draft.obs.some(o => o !== sel && !Ob.isSeal(o) && Math.abs(Ob.along(L, ...Ob.middle(o)).s - p.s) < Ob.GAP) ? tr('Too close to another obstacle.') : ''
+  const bad = (L, p, n) => p.s < Ob.EDGE || p.s > p.len - Ob.EDGE ? tr('Leave %s m free after the start and before the finish.', Ob.EDGE) : Ob.blocks(n) && draft.obs.some(o => o !== sel && Ob.blocks(o) && Math.abs(Ob.along(L, ...Ob.middle(o)).s - p.s) < Ob.GAP * (1 + (o.length > 1) + (n.length > 1))) ? tr('Too close to another obstacle.') : ''
   const move = (L, p, x, z) => {
-    const q = sel[0], near = Math.max(10, 28 * S.u / map.s); if (q[3] === undefined) { if (p.d > near) return say(verb('Tap on the route.', 'Click on the route.')); const why = bad(L, p); return why ? say(why) : swap(Ob.make(sel.length > 1 ? 'chicane' : 'barrier', L, p)) }
-    const g = Ob.road(x, z); if (!g) return say(tr('There is no road there.')); swap([Ob.isSeal(sel) ? Ob.seal(g) : [+x.toFixed(2), +z.toFixed(2), q[2], +g.y.toFixed(1)]])
+    if (sel.length > 1) { if (p.d > Math.max(10, 28 * S.u / map.s)) return say(verb('Tap on the route.', 'Click on the route.')); const n = Ob.make('chicane', L, p, Ob.sizeOf(sel)), why = n && bad(L, p, n); return why ? say(why) : swap(n) }
+    const g = Ob.road(x, z); if (!g) return say(tr('There is no road there.')); if (Ob.isSeal(sel)) return swap([Ob.seal(g)]); if (Math.hypot(g.x - x, g.z - z) > g.w + 12) return say(tr('That is too far from the road. Use the real view for places away from it.')); const q = Ob.modern(sel[0]); swap(q && [Ob.moved(q, x, z, g)])
   }
   map = new IslandMap(cv, A.cmd, tap, () => draft ? draft.pts : []); map.obs = () => draft ? draft.obs : []; map.pick = () => sel && Ob.middle(sel); map.el = e; map.editing = { again, tell, quit: leave, undo: () => undo.click(), save: () => (ro ? e.querySelector('.bt').children[3] : save).click(), tool(d) { const T = [...tools.children], i = T.findIndex(q => q.value === draft.tool), n = T[(i + d + T.length) % T.length]; if (T.length && !n.disabled) n.click() } }; if (draft.at) [map.x, map.z, map.s] = draft.at; map.fix(); again()
 }
@@ -160,15 +172,33 @@ function look(L, p) {
   A.cmd('course', { id: 'c-0000000000', n: tr('Real view'), p: [from, ...(p.s < p.len / 2 ? ends : ends.reverse())] }, false); setTimeout(() => { if (S.look && S.mode === 'menu') { lookDone(); toast(tr('Something went wrong. Try again.')) } }, 8000)
 }
 export function lookDone() { S.look = false; Ob.shutHand(); if (light !== 'midday') A.set('tod', light); if (draft) { if (map) closeMap(); editor() } }
-// barreiras a mao, na vista real: um toque poe, outro na mesma tira; Q e E rodam
-const redo = () => Ob.start(S.obs = draft.obs)
-export const undo = () => { backObs(); redo() }
-export function turn(k) { // com o rato roda a que se esta a por; sem ele, a ultima que se pos
-  Ob.hand.a += k * Math.PI / 12; const o = draft.obs.at(-1); if (!Ob.hand.at && o?.[0][3] !== undefined) { const [x, z, , ...q] = o[0], t = [[x, z, +Math.atan2(Math.sin(Ob.hand.a), Math.cos(Ob.hand.a)).toFixed(3), ...q]]; if (Ob.isSeal(o)) return; keepObs(); draft.obs[draft.obs.length - 1] = t; redo() }
+// obstaculos a mao, na vista real: um toque no chao poe, um toque num deles pega nele e outro larga-o; Q e E rodam, R e F mudam o tamanho
+const redo = () => { Ob.start(S.obs = draft.obs); panel?.sync() }
+let panel = null
+export const undo = () => { backObs(); Ob.hand.sel = Ob.hand.last = null; redo() }
+/** O que os botoes mudam: o escolhido ou, com os dedos, o ultimo que se pos. */
+const target = () => Ob.hand.sel || (S.touch && !S.pad ? Ob.hand.last : null)
+function swapIn(o, n, quiet) { const H = Ob.hand; if (!n || n.includes(null)) return; if (Ob.isSeal(n) && !Ob.fits(draft.line, n[0])) return toast(tr('That would block the route.')); if (!quiet) keepObs(); draft.obs[draft.obs.indexOf(o)] = n; if (H.sel === o) H.sel = n; if (H.last === o) H.last = n; redo() }
+export function turn(k) { const o = target(); if (o) { swapIn(o, spun(o, k, draft.line)); if (o === Ob.hand.sel) return } Ob.hand.a += k * rad() }
+let grown = false
+export function grow(k, to) { // k: um passo para mais ou para menos; to: a medida certa, da regua
+  const H = Ob.hand, o = target(); if (o) { const n = Ob.wide(o, to ?? Ob.sizeOf(o) + k * .25, draft.line); swapIn(o, n, grown); if (to !== undefined) grown = true; if (H.sel) return } const K = Ob.KINDS[H.kind]; H.w[H.kind] = Math.max(K.lo, Math.min(K.hi, to ?? H.w[H.kind] + k * .25)); panel?.sync()
 }
+export function kind(k) { if (!Ob.KINDS[k]) return; Object.assign(Ob.hand, { kind: k, sel: null, last: null }); panel?.sync() }
+export function remove() { const o = target(); if (!o) return; keepObs(); draft.obs.splice(draft.obs.indexOf(o), 1); Ob.hand.sel = Ob.hand.last = null; redo() }
+/** Larga o que estiver escolhido, sem o mudar. Diz se havia algum. */
+export function drop() { const had = !!Ob.hand.sel; Ob.hand.sel = Ob.hand.last = null; panel?.sync(); return had && S.look }
 export function put(x, y, mouse) {
-  Ob.point(x, y); const { over, ghost, ok } = Ob.hand; if (over) { keepObs(); draft.obs.splice(draft.obs.indexOf(over.o), 1) } else if (!ghost || !ok) return toast(tr('Barriers go on the road or next to it, away from the start and the finish.')); else if (few() >= Ob.MAX) return toast(tr('The limit is %s obstacles.', Ob.MAX)); else { keepObs(); draft.obs.push(Ob.free()) }
-  redo(); if (mouse) Ob.point(x, y); else Ob.hand.ghost = Ob.hand.over = null
+  const H = Ob.hand; Ob.point(x, y); const { over, ghost, ok, sel } = H; H.last = null; if (over) { H.sel = over.o; H.ghost = null; H.over = null; return panel?.sync() }
+  if (sel && (Ob.isSeal(sel) || sel.length > 1)) return void drop(); if (!ghost || !ok) return toast(tr(H.hid ? 'There is a tree or a building there. Choose open ground.' : 'Obstacles go on the road or near it, away from the start and the finish.'))
+  if (sel) { swapIn(sel, Ob.free()); if (mouse) H.sel = null; panel?.sync() } else if (few() >= Ob.MAX) return toast(tr('The limit is %s obstacles.', Ob.MAX)); else { const o = Ob.free(); keepObs(); draft.obs.push(o); if (!mouse) H.last = o; redo() }
+  if (mouse) Ob.point(x, y); else H.ghost = H.over = null
+}
+/** Barra de baixo da vista real. */
+function handPanel() {
+  const H = Ob.hand, b = (l, f, t) => btn('', l, f, tr(t)), n = h('span.n'), rm = btn('', tr('Remove'), remove, 'X'), ok = btn('', 'OK', drop), size = slide('Size', metres, () => { const o = target(); if (o) return [...Ob.range(o), Ob.sizeOf(o)]; const K = Ob.KINDS[H.kind]; return [K.lo, K.hi, .1, H.w[H.kind]] }, v => grow(0, v), () => { grown = false }), pal = palette([...Ob.KINDS.keys()], () => H.sel ? H.sel.length > 1 || Ob.isSeal(H.sel) ? -1 : H.sel[0][5] || 0 : H.kind, kind)
+  const e = h('div.hands', h('div.tl', b('⟲', () => turn(1), 'Turn left (Q)'), b('⟳', () => turn(-1), 'Turn right (E)'), giro(), size, b(tr('Undo'), undo, 'Undo'), rm, ok, n), pal)
+  e.sync = () => { size.sync(); pal.sync(); rm.hidden = !target(); ok.hidden = !H.sel; n.textContent = `${few()} / ${Ob.MAX}` }; e.sync(); return e
 }
 function name() {
   open('name', 440, b => { const i = h('input.field', { maxLength: 28, value: draft.name, placeholder: tr('For example, Camacha to Machico'), required: true }), e = h('p.err'), g = h('button.go', tr('Save'))
@@ -314,7 +344,7 @@ export function closeMap(resume = true) { if (!map) return; map.close(); map.el.
 export function show() {
   const m = S.mode, wait = !entered(), run = ['run', 'pause', 'map', 'result'].includes(m), vis = (e, v) => e && e.classList.toggle('off', !v); vis(menu, m === 'menu' && !wait); vis(load, m === 'boot' || m === 'load' || wait)
   document.getElementById('hud').style.visibility = run ? '' : 'hidden'; document.getElementById('names').style.visibility = run || m === 'photo' ? '' : 'hidden'; $('#extra')?.remove()
-  if (m === 'photo' || m === 'replay') root.append(h('div' + (S.look && Ob.hand.on ? '.hand' : ''), { id: 'extra' }, m === 'photo' && tip(S.look && Ob.hand.on ? '%s places or removes a barrier, %s and %s turn it, %s undoes, %s and %s zoom. The sticks move the view.' : 'The sticks turn the view, %s and %s zoom.', ...(S.look && Ob.hand.on ? [0, 4, 5, 3, 6, 7] : [6, 7])), S.look && Ob.hand.on && h('i.aim'), m === 'photo' && h('span', tr(S.look && Ob.hand.on ? S.touch ? 'Tap to place a barrier or to remove one. Drag to move.' : 'Click to place a barrier or to remove one. Q and E turn it, WASD or dragging moves the view.' : S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), S.look && Ob.hand.on && [btn('.go.alt', '⟲ Q', () => turn(1), tr('Turn the barrier')), btn('.go.alt', '⟳ E', () => turn(-1), tr('Turn the barrier')), btn('.go.alt', tr('Undo'), undo)], m === 'photo' && !S.look && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr(S.look ? 'Back to the map' : 'Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
+  if (m === 'photo' || m === 'replay') root.append(h('div' + (S.look && Ob.hand.on ? '.hand' : ''), { id: 'extra' }, m === 'photo' && tip(S.look && Ob.hand.on ? '%s places an obstacle or picks one up, %s and %s turn it, %s removes it, %s undoes, %s and %s zoom. The sticks move the view and the D-pad goes through the menu.' : 'The sticks turn the view, %s and %s zoom.', ...(S.look && Ob.hand.on ? [0, 4, 5, 2, 3, 6, 7] : [6, 7])), S.look && Ob.hand.on && h('i.aim'), m === 'photo' && h('span', tr(S.look && Ob.hand.on ? S.touch ? 'Tap the ground to place it, and turn it or change its size below. Tap an obstacle to move or remove it. Drag to move the view.' : 'Click to place it. Click an obstacle to pick it up. Q and E turn, R and F change the size, X removes. WASD or dragging moves the view.' : S.touch ? 'Drag to turn, two fingers to zoom' : 'Drag to turn, wheel to zoom')), S.look && Ob.hand.on && (panel = handPanel()), m === 'photo' && !S.look && btn('.go', tr('Save photo'), () => A.snap(false)), btn('.go.alt', tr(S.look ? 'Back to the map' : 'Close'), leave))); controls(); if (m === 'menu' && !wait) refresh()
 }
 export const leave = () => S.look ? A.cmd('menu') : A.cmd(S.mode, S.mode === 'photo' ? 0 : false)
 export function controls() { const run = S.mode === 'run', any = ['run', 'pause', 'map', 'result'].includes(S.mode); document.getElementById('pad').style.display = run && S.touch && !S.pad ? 'block' : 'none'; $('#keys')?.classList.toggle('off', !run); $('#mini')?.classList.toggle('off', !(any && (S.free || S.course))); $('#mini')?.classList.toggle('low', !!S.course); root.querySelectorAll('#keys .fr').forEach(e => e.classList.toggle('off', !S.free)); if (pad.c) pad.arrange(); if (!run) pad.off() }

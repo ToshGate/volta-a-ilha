@@ -2,6 +2,7 @@
 import { S, tr, time } from './state.js'
 import { N, here } from './net.js'
 import { bars } from './obst.js'
+import { TONE } from './pecas.js'
 export const C = { paper: '#fff7e9', acc: '#ff8b1e', ink: '#33081a', bad: '#ff9a88', good: '#8dffb0' }
 const FONT = { c8: s => `italic 800 ${s}px BC`, c7: s => `700 ${s}px BC`, c7i: s => `italic 700 ${s}px BC`, c6: s => `600 ${s}px BC`, c6i: s => `italic 600 ${s}px BC`, b4: s => `400 ${s}px B` }
 const $ = id => document.getElementById(id), num = v => !Number.isNaN(v)
@@ -76,8 +77,9 @@ function arrow(c, x, y, a, k, col = '#ff3b30') { c.save(); c.translate(x, y); c.
 const BLUE = '#3aa0ff'
 /** Barreiras vistas de cima: um traco as riscas do eixo para a berma (as livres, ao centro), nunca mais curto do que min pixeis. */
 function marks(c, L, sx, sz, s, u, min = 9) {
-  for (const [x, z, a, , w] of L) if (w !== undefined) { const X = sx(x), Z = sz(z), r = min * .5 * u; if (w * s > r) { const dx = -Math.cos(a) * w * s, dz = Math.sin(a) * w * s; for (const [k, col] of [[5, '#33081a'], [3, '#ff2f3d']]) { c.beginPath(); c.moveTo(X - dx, Z - dz); c.lineTo(X + dx, Z + dz); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = k * u; c.stroke() } } for (const [k, col] of [[r * 1.3, '#fff'], [r, '#e0182d']]) { c.fillStyle = col; c.beginPath(); c.arc(X, Z, k, 0, 7); c.fill() } c.fillStyle = '#fff'; c.fillRect(X - r * .62, Z - r * .2, r * 1.24, r * .4) } // estrada fechada: sinal de sentido proibido
-  L = L.filter(q => q[4] === undefined); for (const [k, w, col] of [[0, 5.5, '#33081a'], [0, 3.6, '#fff'], [1, 3.6, '#ff2f3d']]) { c.beginPath(); for (const [x, z, a, y] of L) { const n = Math.max(3 * s, (y === undefined ? min : min * .6) * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n, f = y === undefined ? 0 : .5; c.moveTo(sx(x) - dx * f, sz(z) - dz * f); c.lineTo(sx(x) + dx * (1 - f), sz(z) + dz * (1 - f)) } c.setLineDash(k ? [2.6 * u, 2.6 * u] : []); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = w * u; c.stroke() } c.setLineDash([])
+  for (const [x, z, a, , w] of L.filter(q => q.length === 5)) { const X = sx(x), Z = sz(z), r = min * .5 * u; if (w * s > r) { const dx = -Math.cos(a) * w * s, dz = Math.sin(a) * w * s; for (const [k, col] of [[5, '#33081a'], [3, '#ff2f3d']]) { c.beginPath(); c.moveTo(X - dx, Z - dz); c.lineTo(X + dx, Z + dz); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = k * u; c.stroke() } } for (const [k, col] of [[r * 1.3, '#fff'], [r, '#e0182d']]) { c.fillStyle = col; c.beginPath(); c.arc(X, Z, k, 0, 7); c.fill() } c.fillStyle = '#fff'; c.fillRect(X - r * .62, Z - r * .2, r * 1.24, r * .4) } // estrada fechada: sinal de sentido proibido
+  for (const [x, z, a, , w, k] of L.filter(q => q.length === 8 && q[5])) { const n = Math.max(w * s, min * .45 * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n, X = sx(x), Z = sz(z); for (const [t, col] of [[6.4, '#33081a'], [5, '#fff'], [3.2, TONE[k]]]) { c.beginPath(); c.moveTo(X - dx, Z - dz); c.lineTo(X + dx, Z + dz); c.lineCap = 'round'; c.strokeStyle = col; c.lineWidth = t * u; c.stroke() } }
+  L = L.filter(q => q.length < 5 || q.length === 8 && !q[5]); for (const [k, w, col] of [[0, 5.5, '#33081a'], [0, 3.6, '#fff'], [1, 3.6, '#ff2f3d']]) { c.beginPath(); for (const [x, z, a, y, w] of L) { const n = Math.max((w ? 2 * w : 3) * s, (y === undefined ? min : min * .8) * u), dx = -Math.cos(a) * n, dz = Math.sin(a) * n, f = y === undefined ? 0 : .5; c.moveTo(sx(x) - dx * f, sz(z) - dz * f); c.lineTo(sx(x) + dx * (1 - f), sz(z) + dz * (1 - f)) } c.setLineDash(k ? [2.6 * u, 2.6 * u] : []); c.lineCap = 'butt'; c.strokeStyle = col; c.lineWidth = w * u; c.stroke() } c.setLineDash([])
 }
 export const mini = {
   L: [], ox: 0, oz: 0, k: '',

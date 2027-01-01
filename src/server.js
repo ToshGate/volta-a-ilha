@@ -53,13 +53,13 @@ export default {
       }
       if (u.pathname === '/api/etapas') {
         if (req.method === 'GET') return out(TOKEN.test(who) ? await as(who, 'myStages') : await board.stages(''))
-        if (req.method === 'POST') { const text = await req.text(); if (text.length > 32000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar), b.todos === 1) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
+        if (req.method === 'POST') { const text = await req.text(); if (text.length > 120000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) } return out(b && typeof b === 'object' ? b.apagar ? await as(who, 'dropStage', String(b.apagar), b.todos === 1) : await as(who, 'makeStage', b) : { erro: 'pedido' }) }
         if (req.method === 'DELETE' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.wipeStage(u.searchParams.get('id') || ''))
       }
       if (req.method === 'POST' && (u.pathname === '/api/start' || u.pathname === '/api/finish')) {
         const text = await req.text(); if (text.length > 1000) return json({ erro: 'pedido grande' }, 413); let b; try { b = JSON.parse(text) } catch { return json({ erro: 'pedido' }, 400) }
         if (!b || typeof b !== 'object') return json({ erro: 'pedido' }, 400)
-        const t = who || String(b.uid); return out(u.pathname === '/api/start' ? await as(t, 'start', String(b.key), ip, b.obs | 0) : await as(t, 'finish', b))
+        const t = who || String(b.uid); return out(u.pathname === '/api/start' ? await as(t, 'start', String(b.key), ip, b.obs | 0, b.v | 0) : await as(t, 'finish', b))
       }
       // apagar um tempo ou um nome improprio: DELETE /api/times?nome=... com o cabecalho x-chave igual ao segredo ADMIN_KEY
       if (req.method === 'DELETE' && u.pathname === '/api/times' && env.ADMIN_KEY && req.headers.get('x-chave') === env.ADMIN_KEY) return json(await board.erase(u.searchParams.get('nome') || '', u.searchParams.get('key')))
@@ -186,9 +186,10 @@ export class Board extends DurableObject {
   async makeStage(uid, b) {
     const name = cleanStage(b.nome), p = b.p, len = +b.len; if (!name || !Array.isArray(p) || p.length < 2 || p.length > 12 || !p.every(q => Array.isArray(q) && q.length === 2 && q[0] >= 0 && q[0] <= 57344 && q[1] >= -27648 && q[1] <= 0)) return { erro: 'pedido' }
     const P = p.map(q => [Math.round(q[0]), Math.round(q[1])]); let line = 0; for (let i = 1; i < P.length; i++) line += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); if (!(len >= 300 && len <= 80000 && len > line * .9)) return { erro: 'pedido' }
-    // obstaculos: ate 60, cada um com uma barreira ou tres (chicane), [x, z, rumo], ou uma livre, [x, z, rumo, altura]; e ate 600 que fecham estradas laterais, [x, z, rumo, altura, meia largura]. Os mesmos pontos com outros obstaculos sao outra etapa
-    const o = b.o ?? []; if (!Array.isArray(o) || o.length > 660 || !o.every(q => Array.isArray(q) && (q.length === 1 || q.length === 3) && q.every(r => Array.isArray(r) && (r.length === 3 || (r.length === 4 || r.length === 5 && r[4] >= 1 && r[4] <= 12) && q.length === 1 && r[3] > -20 && r[3] < 1900) && r.every(Number.isFinite) && r[0] >= 0 && r[0] <= 57344 && r[1] >= -27648 && r[1] <= 0 && Math.abs(r[2]) <= 3.2)) || o.filter(q => q[0].length < 5).length > 60 || o.filter(q => q[0].length === 5).length > 600) return { erro: 'pedido' }
-    const O = o.map(q => q.map(([x, z, a, y, w]) => y === undefined ? [+x.toFixed(1), +z.toFixed(1), +a.toFixed(3)] : [+x.toFixed(2), +z.toFixed(2), +a.toFixed(3), +y.toFixed(1), ...w === undefined ? [] : [+w.toFixed(1)]])), obs = JSON.stringify(O)
+    // obstaculos: ate 250, cada um com uma peca ou tres (chicane), [x, z, rumo, altura, meia largura, tipo, inclinaçao para a direita, inclinaçao para a frente]; nas etapas antigas, [x, z, rumo] ou [x, z, rumo, altura]; e ate 600 que fecham estradas laterais, [x, z, rumo, altura, meia largura]. Os mesmos pontos com outros obstaculos sao outra etapa
+    const o = b.o ?? [], fine = r => r[0] >= 0 && r[0] <= 57344 && r[1] >= -27648 && r[1] <= 0 && Math.abs(r[2]) <= 3.2 && (r.length < 4 || r[3] > -20 && r[3] < 1900) && (r.length !== 5 || r[4] >= 1 && r[4] <= 12) && (r.length !== 8 || r[4] >= .3 && r[4] <= 15 && Number.isInteger(r[5]) && r[5] >= 0 && r[5] < 7 && Math.abs(r[6]) <= 1.5 && Math.abs(r[7]) <= 1.5)
+    if (!Array.isArray(o) || o.length > 850 || !o.every(q => Array.isArray(q) && (q.length === 1 || q.length === 3) && q.every(r => Array.isArray(r) && (r.length === 3 || r.length === 8 || (r.length === 4 || r.length === 5) && q.length === 1) && r.every(Number.isFinite) && fine(r))) || o.filter(q => q[0].length !== 5).length > 250 || o.filter(q => q[0].length === 5).length > 600) return { erro: 'pedido' }
+    const D = [[1, 1, 3], [2, 2, 3, 1, 1], [2, 2, 3, 2, 2, 0, 3, 3]], O = o.map(q => q.map(r => r.map((v, i) => +v.toFixed(D[r.length === 3 ? 0 : r.length === 8 ? 2 : 1][i])))), obs = JSON.stringify(O)
     const pts = JSON.stringify(P), id = 'c-' + (await digest(pts + (O.length ? obs : ''))).slice(0, 10), old = this.one('SELECT id, name, uid FROM stages WHERE id = ?', id), was = typeof b.de === 'string' && b.de !== id ? this.one('SELECT uid FROM stages WHERE id = ?', b.de) : null
     if (old && b.de === id && old.uid === uid) { this.sql.exec('UPDATE stages SET name = ? WHERE id = ?', name, id); this.own = null; return { id, n: name, p: P } } if (old) return { id, n: old.name, p: P, old: 1 }
     if (!this.allow('e:' + uid, 20, DAY)) return { erro: 'tentativas' }; this.sql.exec('INSERT INTO stages(id, name, pts, len, uid, by, at, obs) VALUES(?, ?, ?, ?, ?, ?, ?, ?)', id, name, pts, Math.round(len), uid, this.nameFor(uid, b.autor).name, Date.now(), obs); this.own = null; const r = { id, n: name, p: P }
@@ -213,8 +214,8 @@ export class Board extends DurableObject {
   /** So o dono do recorde pode guardar o percurso dele, e so serve enquanto for recorde. */
   keepGhost(uid, key, data) { const f = this.first(key); if (!f || f.uid !== uid) return { ok: false }; this.sql.exec('INSERT OR REPLACE INTO ghosts VALUES(?, ?, ?, ?)', key, uid, f.t, data); return { ok: true } }
   ghost(key) { const f = this.first(key), g = f && this.sql.exec('SELECT * FROM ghosts WHERE key = ?', key).toArray()[0]; return g && g.uid === f.uid && g.t === f.t ? { data: g.data } : null }
-  start(uid, key, ip, obs) {
-    if (!this.metres(key)) return { erro: 'etapa' }; if (OWN.test(key) && JSON.parse(this.one('SELECT obs FROM stages WHERE id = ?', ownId(key)).obs).length !== obs) return { erro: 'obstaculos' } // uma pagina antiga, em cache, nao os poe: esse tempo nao conta
+  start(uid, key, ip, obs, v) {
+    if (!this.metres(key)) return { erro: 'etapa' }; if (OWN.test(key)) { const O = JSON.parse(this.one('SELECT obs FROM stages WHERE id = ?', ownId(key)).obs); if (O.length !== obs || v < 2 && O.some(o => o[0].length === 8)) return { erro: 'obstaculos' } } // uma pagina antiga, em cache, nao os poe: esse tempo nao conta
     const now = Date.now(), min = Math.floor(now / 60000), k = ip + ':' + min, n = (this.hits.get(k) || 0) + 1; if (this.hits.size > 5000) this.hits.clear(); this.hits.set(k, n); if (n > 40) return { erro: 'demasiados pedidos' }
     const id = crypto.randomUUID(); this.sql.exec('DELETE FROM runs WHERE uid = ?', uid); this.sql.exec('INSERT INTO runs VALUES(?, ?, ?, ?)', id, uid, key, now); return { run: id }
   }
